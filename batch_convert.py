@@ -73,8 +73,17 @@ def extract_page(src: Path, number: int, part: Path, assets: Path, min_chars: in
             if len(native) >= min_chars:
                 body, method, confidence = native, "native", None
             else:
-                pix = page.get_pixmap(dpi=dpi, alpha=False)
-                rendered = pix.tobytes("jpg")
+                embedded = page.get_images(full=True)
+                rendered = None
+                if len(embedded) == 1:
+                    xref = embedded[0][0]
+                    image_data = doc.extract_image(xref)
+                    rects = page.get_image_rects(xref)
+                    coverage = max((r.get_area() / page.rect.get_area() for r in rects), default=0)
+                    if image_data.get("ext", "").lower() in {"jpg", "jpeg"} and coverage >= 0.8:
+                        rendered = image_data["image"]
+                if rendered is None:
+                    rendered = page.get_pixmap(dpi=dpi, alpha=False).tobytes("jpg")
                 body, confidence = ocr(rendered, timeout, retries)
                 method = "ocr"
             if len(body.strip()) < 2:
