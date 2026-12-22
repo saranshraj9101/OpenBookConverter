@@ -2,6 +2,7 @@ from __future__ import annotations
 import argparse, concurrent.futures, hashlib, json, os, sqlite3, time
 from pathlib import Path
 import fitz
+import requests
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS pages(
  source TEXT, page INTEGER, status TEXT, attempts INTEGER DEFAULT 0,
@@ -13,6 +14,8 @@ def db_open(path: Path):
     db.execute(SCHEMA); db.commit(); return db
 
 def files(source: Path):
+    if source.is_file():
+        return [source] if source.suffix.lower() in {'.pdf','.md'} else []
     return sorted([p for p in source.rglob('*') if p.is_file() and p.suffix.lower() in {'.pdf','.md'}])
 
 def inventory(source: Path):
@@ -26,7 +29,26 @@ def inventory(source: Path):
         rows.append(row)
     print(json.dumps(rows, indent=2))
 
-def ocr_page(pg, lang='en'):
+def magiceye_page(pg):
+    key=os.environ.get('MAGICEYE_API_KEY'); base=os.environ.get('MAGICEYE_BASE_URL','').rstrip('/')
+    if not key or not base: return ''
+    pix=pg.get_pixmap(dpi=220, alpha=False)
+    last=''
+    for attempt in range(3):
+        try:
+            r=requests.post(base+'/ocr', headers={'Authorization':'Bearer '+key}, files={'file':('page.jpg',pix.tobytes('jpg'),'image/jpeg')}, timeout=180)
+            r.raise_for_status(); data=r.json(); blocks=data.get('pages',[{}])[0].get('text_blocks',[])
+            text='\n'.join(str(b.get('value','')) for b in blocks if b.get('value'))
+            if text.strip(): return text
+            last='empty OCR response'
+        except Exception as e: last=repr(e)
+        time.sleep(2 ** attempt)
+    raise RuntimeError(last)
+
+def ocr_page(pg, lang='en', engine='local'):
+    if engine=='magiceye':
+        try: return magiceye_page(pg)
+        except Exception: return ''
     try:
         from paddleocr import PaddleOCR
         # One OCR instance per worker is managed by the caller in production; this fallback
@@ -34,7 +56,9 @@ def ocr_page(pg, lang='en'):
         ocr = PaddleOCR(lang=lang, use_doc_orientation_classify=False,
                         use_doc_unwarping=False, use_textline_orientation=False)
         pix = pg.get_pixmap(dpi=300, alpha=False)
-        result = ocr.predict(pix.tobytes('png'))
+        import numpy as np, cv2
+        image = cv2.imdecode(np.frombuffer(pix.tobytes('png'), dtype=np.uint8), cv2.IMREAD_COLOR)
+        result = ocr.predict(image)
         texts=[]
         for item in result:
             data = getattr(item, 'json', None)
@@ -48,7 +72,7 @@ def ocr_page(pg, lang='en'):
         return ''
 
 def convert_page(args):
-    src, page_no, out_dir, ocr_enabled = args
+    src, page_no, out_dir, ocr_enabled, engine = args
     try:
         with fitz.open(src) as d:
             pg=d[page_no]
@@ -57,9 +81,11 @@ def convert_page(args):
             # Preserve layout-ish text and flag pages requiring OCR for a later configured pass.
             used_ocr=False
             if not text and ocr_enabled:
-                text=ocr_page(pg)
+                text=ocr_page(pg, engine=engine)
                 used_ocr=bool(text)
-            body=text if text else '<!-- OCR_REQUIRED: OCR unavailable or produced no text -->'
+            if ocr_enabled and not text:
+                raise RuntimeError('OCR returned no text after retries')
+            body=text if text else '<!-- OCR_REQUIRED: OCR disabled -->'
             digest=hashlib.sha256((str(page_no)+'\n'+body).encode('utf-8','replace')).hexdigest()
             rel=Path(src).stem + f'.page-{page_no+1:05d}.md'
             target=out_dir/rel; tmp=target.with_suffix('.tmp')
@@ -78,15 +104,16 @@ def convert_page(args):
     except Exception as e:
         return src,page_no,'failed',0,0,'',repr(e)
 
-def convert(source: Path, out: Path, workers: int, ocr_enabled: bool):
+def convert(source: Path, out: Path, workers: int, ocr_enabled: bool, limit_pages: int = 0, engine: str = 'local'):
     out.mkdir(parents=True, exist_ok=True); db=db_open(out/'manifest.sqlite')
     jobs=[]
     for p in files(source):
         if p.suffix.lower()=='.md': continue
         with fitz.open(p) as d:
-            for n in range(len(d)):
+            page_count = min(len(d), limit_pages) if limit_pages else len(d)
+            for n in range(page_count):
                 row=db.execute('SELECT status FROM pages WHERE source=? AND page=?',(str(p),n)).fetchone()
-                if not row or row[0]!='done': jobs.append((str(p),n,out,ocr_enabled))
+                if not row or row[0]!='done': jobs.append((str(p),n,out,ocr_enabled,engine))
     started=time.time()
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
         for src,n,status,chars,images,digest,error in ex.map(convert_page,jobs):
@@ -99,6 +126,8 @@ def convert(source: Path, out: Path, workers: int, ocr_enabled: bool):
 if __name__=='__main__':
     ap=argparse.ArgumentParser(); sub=ap.add_subparsers(dest='cmd',required=True)
     i=sub.add_parser('inventory'); i.add_argument('--source',required=True)
-    c=sub.add_parser('convert'); c.add_argument('--source',required=True); c.add_argument('--output',required=True); c.add_argument('--workers',type=int,default=max(1,min(8,(os.cpu_count() or 4)//2)))
+    c=sub.add_parser('convert'); c.add_argument('--source',required=True); c.add_argument('--output',required=True); c.add_argument('--workers',type=int,default=max(1,min(16,(os.cpu_count() or 4))))
     c.add_argument('--ocr', action='store_true', help='OCR pages with no native text using PaddleOCR')
-    a=ap.parse_args(); inventory(Path(a.source)) if a.cmd=='inventory' else convert(Path(a.source),Path(a.output),a.workers,a.ocr)
+    c.add_argument('--limit-pages', type=int, default=0, help='Only process first N pages (for testing)')
+    c.add_argument('--ocr-engine', choices=['local','magiceye'], default='local')
+    a=ap.parse_args(); inventory(Path(a.source)) if a.cmd=='inventory' else convert(Path(a.source),Path(a.output),a.workers,a.ocr,a.limit_pages,a.ocr_engine)
