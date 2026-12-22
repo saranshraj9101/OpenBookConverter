@@ -28,7 +28,7 @@ python C:\BookConverter\bookconvert.py convert --source 'D:\45 EXAMS -ADVANCED\A
 
 ### OCR mode
 
-Set the OCR credentials in the environment; never commit them to the repository:
+Set the OCR service credentials in the environment; never commit them to the repository:
 
 ```powershell
 $env:MAGICEYE_API_KEY="your-key"
