@@ -21,6 +21,27 @@ The runner never writes to the source directory. Each page is checkpointed in a 
 
 ## Usage
 
+### Large library conversion (recommended)
+
+`batch_convert.py` mirrors the source folders, makes one Markdown file per PDF,
+and checkpoints each page in `batch_manifest.sqlite`. OCR uses a bounded request
+pool; start at 12 workers and measure before changing it. Incomplete books stay
+`partial` in the manifest and are retried on the next run.
+
+```powershell
+$env:OCR_API_KEY=[Environment]::GetEnvironmentVariable('OCR_API_KEY','User')
+$env:OCR_BASE_URL=[Environment]::GetEnvironmentVariable('OCR_BASE_URL','User')
+python C:\BookConverter\batch_convert.py --source 'D:\ALL EXAMS BOOKS - ORGANIZED' --output 'C:\Exam Books Organize\MD' --workers 12
+```
+
+Each book gets `Book.md`; page checkpoints and image assets are held in hidden
+`.page_cache` and `.assets` directories alongside it. Review `partial` and
+`failed` rows in the manifest. OCR confidence and hashes are recorded per page;
+they do not guarantee exact reproduction of complex tables or equations.
+
+The older `bookconvert.py` page-file CLI is retained for compatibility. Use
+`batch_convert.py` for new library runs.
+
 ```powershell
 python C:\BookConverter\bookconvert.py inventory --source 'D:\45 EXAMS -ADVANCED\AIMA'
 python C:\BookConverter\bookconvert.py convert --source 'D:\45 EXAMS -ADVANCED\AIMA' --output 'C:\BookConverter\output' --workers 8

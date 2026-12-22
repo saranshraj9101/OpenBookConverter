@@ -6,3 +6,7 @@ test_ocr*/
 *.sqlite
 *.log
 .env
+vendor/
+test_batch*/
+test_repair*/
+test_*/

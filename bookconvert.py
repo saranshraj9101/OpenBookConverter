@@ -31,7 +31,7 @@ def inventory(source: Path):
 
 def api_ocr_page(pg):
     key=os.environ.get('OCR_API_KEY'); base=os.environ.get('OCR_BASE_URL','').rstrip('/')
-    if not key or not base: return ''
+    if not key or not base: raise RuntimeError('OCR_API_KEY or OCR_BASE_URL is missing')
     pix=pg.get_pixmap(dpi=220, alpha=False)
     last=''
     for attempt in range(3):
@@ -47,8 +47,7 @@ def api_ocr_page(pg):
 
 def ocr_page(pg, lang='en', engine='local'):
     if engine=='api':
-        try: return api_ocr_page(pg)
-        except Exception: return ''
+        return api_ocr_page(pg)
     try:
         from paddleocr import PaddleOCR
         # One OCR instance per worker is managed by the caller in production; this fallback
@@ -74,7 +73,17 @@ def ocr_page(pg, lang='en', engine='local'):
 def convert_page(args):
     src, page_no, out_dir, ocr_enabled, engine = args
     try:
-        with fitz.open(src) as d:
+        last_error=None
+        for retry in range(3):
+            try:
+                d=fitz.open(src)
+                break
+            except (FileNotFoundError, OSError) as exc:
+                last_error=exc
+                time.sleep(0.5 * (retry+1))
+        else:
+            raise last_error
+        with d:
             pg=d[page_no]
             text=pg.get_text('text').strip()
             images=pg.get_images(full=True)
@@ -115,7 +124,7 @@ def convert(source: Path, out: Path, workers: int, ocr_enabled: bool, limit_page
                 row=db.execute('SELECT status FROM pages WHERE source=? AND page=?',(str(p),n)).fetchone()
                 if not row or row[0]!='done': jobs.append((str(p),n,out,ocr_enabled,engine))
     started=time.time()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(workers,32)) as ex:
         for src,n,status,chars,images,digest,error in ex.map(convert_page,jobs):
             db.execute('INSERT INTO pages(source,page,status,attempts,chars,images,sha256,error) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source,page) DO UPDATE SET status=excluded.status,attempts=pages.attempts+1,chars=excluded.chars,images=excluded.images,sha256=excluded.sha256,error=excluded.error',(src,n,status,1,chars,images,digest,error)); db.commit()
     elapsed=time.time()-started
