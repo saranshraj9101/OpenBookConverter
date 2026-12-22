@@ -33,7 +33,7 @@ def connect(path: Path):
     return db
 
 
-def ocr(image: bytes, timeout: int, retries: int):
+def ocr(image: bytes, timeout: int, retries: int, ext: str = "jpg"):
     key = os.environ.get("OCR_API_KEY")
     base = os.environ.get("OCR_BASE_URL", "").rstrip("/")
     if not key or not base:
@@ -44,7 +44,7 @@ def ocr(image: bytes, timeout: int, retries: int):
             response = requests.post(
                 base + "/ocr",
                 headers={"Authorization": "Bearer " + key},
-                files={"file": ("page.jpg", image, "image/jpeg")},
+                files={"file": ("page." + ext, image, "image/png" if ext == "png" else "image/jpeg")},
                 timeout=timeout,
             )
             response.raise_for_status()
@@ -75,16 +75,19 @@ def extract_page(src: Path, number: int, part: Path, assets: Path, min_chars: in
             else:
                 embedded = page.get_images(full=True)
                 rendered = None
+                image_ext = "jpg"
                 if len(embedded) == 1:
                     xref = embedded[0][0]
                     image_data = doc.extract_image(xref)
                     rects = page.get_image_rects(xref)
                     coverage = max((r.get_area() / page.rect.get_area() for r in rects), default=0)
-                    if image_data.get("ext", "").lower() in {"jpg", "jpeg"} and coverage >= 0.8:
+                    ext = image_data.get("ext", "").lower()
+                    if ext in {"jpg", "jpeg", "png"} and coverage >= 0.8:
                         rendered = image_data["image"]
+                        image_ext = "png" if ext == "png" else "jpg"
                 if rendered is None:
                     rendered = page.get_pixmap(dpi=dpi, alpha=False).tobytes("jpg")
-                body, confidence = ocr(rendered, timeout, retries)
+                body, confidence = ocr(rendered, timeout, retries, image_ext)
                 method = "ocr"
             if len(body.strip()) < 2:
                 raise RuntimeError("Extracted content is empty")
@@ -96,7 +99,7 @@ def extract_page(src: Path, number: int, part: Path, assets: Path, min_chars: in
             image_links = []
             if method == "ocr":
                 assets.mkdir(parents=True, exist_ok=True)
-                image = assets / f"page-{number+1:06d}.jpg"
+                image = assets / f"page-{number+1:06d}.{image_ext}"
                 image.write_bytes(rendered)
                 image_links.append(f"![Page {number+1} scan]({assets.relative_to(part.parent.parent.parent).as_posix()}/{image.name})")
             else:
@@ -155,12 +158,18 @@ def process_book(src: Path, source: Path, output: Path, db, args):
             if status == "done" and p.exists() and digest and digest in p.read_text(encoding="utf-8"):
                 ready.add(n)
     jobs = [n for n in range(total) if n not in ready]
-    with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        futures = [pool.submit(extract_page,src,n,parts/f"{n+1:06d}.md",assets,args.min_chars,args.dpi,args.timeout,args.retries) for n in jobs]
-        for future in as_completed(futures):
-            n,status,chars,method,digest,error,elapsed = future.result()
-            db.execute("INSERT INTO pages VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(source,page) DO UPDATE SET status=excluded.status,chars=excluded.chars,method=excluded.method,attempts=pages.attempts+1,sha256=excluded.sha256,error=excluded.error,elapsed=excluded.elapsed",(str(src),n,status,chars,method,1,digest,error,elapsed))
-            db.commit()
+    for pass_number in range(2):
+        if not jobs: break
+        failed_jobs = []
+        with ThreadPoolExecutor(max_workers=args.workers) as pool:
+            futures = [pool.submit(extract_page,src,n,parts/f"{n+1:06d}.md",assets,args.min_chars,args.dpi,args.timeout,args.retries) for n in jobs]
+            for future in as_completed(futures):
+                n,status,chars,method,digest,error,elapsed = future.result()
+                db.execute("INSERT INTO pages VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(source,page) DO UPDATE SET status=excluded.status,chars=excluded.chars,method=excluded.method,attempts=pages.attempts+1,sha256=excluded.sha256,error=excluded.error,elapsed=excluded.elapsed",(str(src),n,status,chars,method,1,digest,error,elapsed))
+                db.commit()
+                if status == "failed": failed_jobs.append(n)
+        jobs = failed_jobs
+        if jobs: time.sleep(3 * (pass_number + 1))
     counts = dict(db.execute("SELECT status,count(*) FROM pages WHERE source=? GROUP BY status",(str(src),)))
     if counts.get("done",0) == total:
         final.parent.mkdir(parents=True,exist_ok=True)
@@ -186,7 +195,7 @@ def main():
     parser.add_argument("--workers",type=int,default=12)
     parser.add_argument("--dpi",type=int,default=180)
     parser.add_argument("--min-chars",type=int,default=30)
-    parser.add_argument("--timeout",type=int,default=90)
+    parser.add_argument("--timeout",type=int,default=120)
     parser.add_argument("--retries",type=int,default=2)
     parser.add_argument("--limit-books",type=int,default=0)
     parser.add_argument("--limit-pages",type=int,default=0)
