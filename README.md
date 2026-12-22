@@ -31,9 +31,9 @@ python C:\BookConverter\bookconvert.py convert --source 'D:\45 EXAMS -ADVANCED\A
 Set the OCR service credentials in the environment; never commit them to the repository:
 
 ```powershell
-$env:MAGICEYE_API_KEY="your-key"
-$env:MAGICEYE_BASE_URL="https://pravahai.aicte-india.org/magiceye/api/v1"
-python C:\BookConverter\bookconvert.py convert --source 'D:\books' --output 'D:\books\Exam Books Organize\MD' --workers 16 --ocr --ocr-engine magiceye
+$env:OCR_API_KEY="your-key"
+$env:OCR_BASE_URL="https://your-ocr-service.example/api/v1"
+python C:\BookConverter\bookconvert.py convert --source 'D:\books' --output 'D:\books\Exam Books Organize\MD' --workers 16 --ocr --ocr-engine api
 ```
 
 ### Pipeline

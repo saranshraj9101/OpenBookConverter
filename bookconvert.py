@@ -29,8 +29,8 @@ def inventory(source: Path):
         rows.append(row)
     print(json.dumps(rows, indent=2))
 
-def magiceye_page(pg):
-    key=os.environ.get('MAGICEYE_API_KEY'); base=os.environ.get('MAGICEYE_BASE_URL','').rstrip('/')
+def api_ocr_page(pg):
+    key=os.environ.get('OCR_API_KEY'); base=os.environ.get('OCR_BASE_URL','').rstrip('/')
     if not key or not base: return ''
     pix=pg.get_pixmap(dpi=220, alpha=False)
     last=''
@@ -46,8 +46,8 @@ def magiceye_page(pg):
     raise RuntimeError(last)
 
 def ocr_page(pg, lang='en', engine='local'):
-    if engine=='magiceye':
-        try: return magiceye_page(pg)
+    if engine=='api':
+        try: return api_ocr_page(pg)
         except Exception: return ''
     try:
         from paddleocr import PaddleOCR
@@ -129,5 +129,5 @@ if __name__=='__main__':
     c=sub.add_parser('convert'); c.add_argument('--source',required=True); c.add_argument('--output',required=True); c.add_argument('--workers',type=int,default=max(1,min(16,(os.cpu_count() or 4))))
     c.add_argument('--ocr', action='store_true', help='OCR pages with no native text using PaddleOCR')
     c.add_argument('--limit-pages', type=int, default=0, help='Only process first N pages (for testing)')
-    c.add_argument('--ocr-engine', choices=['local','magiceye'], default='local')
+    c.add_argument('--ocr-engine', choices=['local','api'], default='local')
     a=ap.parse_args(); inventory(Path(a.source)) if a.cmd=='inventory' else convert(Path(a.source),Path(a.output),a.workers,a.ocr,a.limit_pages,a.ocr_engine)
