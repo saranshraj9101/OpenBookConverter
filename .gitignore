@@ -2,7 +2,7 @@
 __pycache__/
 output/
 test_output*/
-test_magiceye*/
+test_ocr*/
 *.sqlite
 *.log
 .env
