@@ -1,0 +1,3 @@
+PyMuPDF>=1.24
+paddlepaddle>=3.0
+paddleocr>=3.0
