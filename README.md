@@ -42,7 +42,7 @@ python C:\BookConverter\bookconvert.py convert --source 'D:\books' --output 'D:\
 flowchart LR
   A[PDF corpus] --> B[Page classifier]
   B -->|digital| C[PyMuPDF]
-  B -->|scanned| D[MagicEye OCR]
+  B -->|scanned| D[OCR service]
   C --> E[Markdown + images]
   D --> E
   E --> F[SQLite manifest]
