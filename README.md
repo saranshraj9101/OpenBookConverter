@@ -1,5 +1,11 @@
 # BookConverter
 
+![Python](https://img.shields.io/badge/Python-3.12+-3776AB?logo=python&logoColor=white) ![License](https://img.shields.io/badge/license-MIT-green) ![Status](https://img.shields.io/badge/status-beta-orange)
+
+High-speed local PDF/book-to-Markdown conversion with native text extraction, automatic OCR fallback, image extraction, retries, verification, and resume support.
+
+![Architecture](docs/architecture.svg)
+
 Local PDF/Markdown-to-Markdown conversion workspace. Originals are read-only inputs; outputs go to `C:\BookConverter\output`.
 
 ## Current corpus assessment
@@ -18,6 +24,38 @@ The runner never writes to the source directory. Each page is checkpointed in a 
 ```powershell
 python C:\BookConverter\bookconvert.py inventory --source 'D:\45 EXAMS -ADVANCED\AIMA'
 python C:\BookConverter\bookconvert.py convert --source 'D:\45 EXAMS -ADVANCED\AIMA' --output 'C:\BookConverter\output' --workers 8
+```
+
+### OCR mode
+
+Set the OCR credentials in the environment; never commit them to the repository:
+
+```powershell
+$env:MAGICEYE_API_KEY="your-key"
+$env:MAGICEYE_BASE_URL="https://pravahai.aicte-india.org/magiceye/api/v1"
+python C:\BookConverter\bookconvert.py convert --source 'D:\books' --output 'D:\books\Exam Books Organize\MD' --workers 16 --ocr --ocr-engine magiceye
+```
+
+### Pipeline
+
+```mermaid
+flowchart LR
+  A[PDF corpus] --> B[Page classifier]
+  B -->|digital| C[PyMuPDF]
+  B -->|scanned| D[MagicEye OCR]
+  C --> E[Markdown + images]
+  D --> E
+  E --> F[SQLite manifest]
+  F --> G[Verification / resume / retries]
+```
+
+## Project structure
+
+```text
+bookconvert.py       # conversion engine and CLI
+requirements.txt     # Python dependencies
+setup.ps1            # Windows environment setup
+docs/architecture.svg
 ```
 
 The first conversion run should be treated as a benchmark/warm-up. Do not call the result lossless without reviewing the verification report and sampling rendered pages.
